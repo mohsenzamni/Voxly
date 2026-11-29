@@ -1,0 +1,184 @@
+import {
+  buildSystemPrompt,
+  demoAssistantReply,
+  type AssistantOperation,
+} from "./assistant";
+
+export const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
+export const ALLOWED_AUDIO_TYPES = new Set([
+  "audio/aac",
+  "audio/flac",
+  "audio/mp4",
+  "audio/m4a",
+  "audio/mpeg",
+  "audio/ogg",
+  "audio/wav",
+  "audio/webm",
+  "audio/x-m4a",
+  "audio/x-wav",
+]);
+
+export const DEMO_TRANSCRIPT =
+  "سلام، این یک متن نمونه در حالت نمایشی Voxly است. فایل صوتی شما در این حالت پردازش نمی‌شود.";
+
+export class ProviderError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "ProviderError";
+  }
+}
+
+export class InputError extends Error {
+  constructor(message: string, readonly status = 400) {
+    super(message);
+    this.name = "InputError";
+  }
+}
+
+export function validateAudioFile(file: File | null): asserts file is File {
+  if (!file || file.size === 0) {
+    throw new InputError("یک فایل صوتی معتبر انتخاب کنید.");
+  }
+  if (file.size > MAX_AUDIO_BYTES) {
+    throw new InputError("حجم فایل نباید بیشتر از ۲۰ مگابایت باشد.");
+  }
+  const contentType = file.type.split(";")[0].trim().toLowerCase();
+  if (!ALLOWED_AUDIO_TYPES.has(contentType)) {
+    throw new InputError("قالب فایل پشتیبانی نمی‌شود. فایل صوتی WAV، MP3، M4A، OGG یا WebM انتخاب کنید.");
+  }
+}
+
+function providerConfig() {
+  return {
+    apiKey: process.env.OPENAI_API_KEY?.trim(),
+    baseUrl: (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, ""),
+    sttDemoMode: (process.env.VOXLY_STT_DEMO_MODE ?? process.env.VOXLY_DEMO_MODE) === "true",
+    chatDemoMode: (process.env.VOXLY_CHAT_DEMO_MODE ?? process.env.VOXLY_DEMO_MODE) === "true",
+    sttModel: process.env.OPENAI_STT_MODEL || "whisper-1",
+    chatModel: process.env.OPENAI_CHAT_MODEL || "gpt-4o-mini",
+  };
+}
+
+function chatProviderConfig() {
+  const config = providerConfig();
+  const liteLlmUrl = process.env.LITELLM_BASE_URL?.trim();
+  const liteLlmKey = process.env.LITELLM_API_KEY?.trim();
+  if (!liteLlmUrl && !liteLlmKey) return config;
+  if (!liteLlmUrl || !liteLlmKey) {
+    throw new ProviderError("برای استفاده از LiteLLM، نشانی و کلید آن را تنظیم کنید.", 503);
+  }
+
+  let url: URL;
+  try {
+    url = new URL(liteLlmUrl);
+  } catch {
+    throw new ProviderError("نشانی LiteLLM معتبر نیست.", 503);
+  }
+  const localHttp = url.protocol === "http:" &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if ((url.protocol !== "https:" && !localHttp) || url.username || url.password || url.search || url.hash) {
+    throw new ProviderError("نشانی LiteLLM باید HTTPS و بدون نام کاربری، رمز عبور یا پارامتر باشد.", 503);
+  }
+  const path = url.pathname.replace(/\/+$/, "");
+  url.pathname = path || "/v1";
+  return {
+    ...config,
+    apiKey: liteLlmKey,
+    baseUrl: url.toString().replace(/\/+$/, ""),
+    chatModel: process.env.LITELLM_MODEL_NAME?.trim() || process.env.MODEL_NAME?.trim() || "minimax-m2.7-highspeed",
+  };
+}
+
+async function providerJson(url: string, init: RequestInit): Promise<Record<string, unknown>> {
+  let response: Response;
+  try {
+    response = await fetch(url, { ...init, signal: AbortSignal.timeout(60_000) });
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      throw new ProviderError("زمان پاسخ‌گویی ارائه‌دهنده تمام شد. دوباره تلاش کنید.", 504);
+    }
+    throw new ProviderError("اتصال به ارائه‌دهنده هوش مصنوعی برقرار نشد.", 502);
+  }
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new ProviderError("پاسخ نامعتبر از ارائه‌دهنده هوش مصنوعی دریافت شد.", 502);
+  }
+  if (!response.ok) {
+    throw new ProviderError(`ارائه‌دهنده درخواست را نپذیرفت (کد ${response.status}).`, 502);
+  }
+  if (!payload || typeof payload !== "object") {
+    throw new ProviderError("پاسخ نامعتبر از ارائه‌دهنده هوش مصنوعی دریافت شد.", 502);
+  }
+  return payload as Record<string, unknown>;
+}
+
+function requireApiKey(apiKey: string | undefined): string {
+  if (!apiKey) {
+    throw new ProviderError(
+      "کلید ارائه‌دهنده تنظیم نشده است. در حالت نمایشی، VOXLY_DEMO_MODE=true را فعال کنید.",
+      503,
+    );
+  }
+  return apiKey;
+}
+
+export async function transcribeAudio(file: File): Promise<{ text: string; demo: boolean }> {
+  const config = providerConfig();
+  if (config.sttDemoMode) return { text: DEMO_TRANSCRIPT, demo: true };
+
+  const form = new FormData();
+  form.append("file", file, file.name || "recording.webm");
+  form.append("model", config.sttModel);
+  form.append("language", "fa");
+  form.append(
+    "prompt",
+    "گفتار فارسی محاوره‌ای و رسمی، نام‌ها و واژه‌های انگلیسی رایج، نگارش درست فارسی و نشانه‌گذاری.",
+  );
+  const payload = await providerJson(`${config.baseUrl}/audio/transcriptions`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${requireApiKey(config.apiKey)}` },
+    body: form,
+  });
+  if (typeof payload.text !== "string" || !payload.text.trim()) {
+    throw new ProviderError("متن قابل استفاده‌ای از فایل صوتی دریافت نشد.", 502);
+  }
+  return { text: payload.text.trim(), demo: false };
+}
+
+export async function requestAssistantReply(
+  text: string,
+  operation: AssistantOperation,
+): Promise<{ text: string; demo: boolean }> {
+  if (providerConfig().chatDemoMode) return { text: demoAssistantReply(operation), demo: true };
+  const config = chatProviderConfig();
+
+  const payload = await providerJson(`${config.baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${requireApiKey(config.apiKey)}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: config.chatModel,
+      temperature: 0.4,
+      max_tokens: 1200,
+      messages: [
+        { role: "system", content: buildSystemPrompt(operation) },
+        { role: "user", content: text },
+      ],
+    }),
+  });
+  const choices = payload.choices;
+  const firstChoice = Array.isArray(choices) ? choices[0] : undefined;
+  const content = (firstChoice as { message?: { content?: unknown } } | undefined)?.message?.content;
+  if (typeof content !== "string" || !content.trim()) {
+    throw new ProviderError("پاسخ متنی قابل استفاده‌ای از دستیار دریافت نشد.", 502);
+  }
+  return { text: content.trim(), demo: false };
+}
