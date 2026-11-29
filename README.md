@@ -13,7 +13,7 @@ Voxly is a Persian-first voice notes and AI assistant web app. It is an installa
 ## Requirements
 
 - Node.js 20.9 or newer and npm.
-- For real assistant responses, access to a LiteLLM proxy or an OpenAI API key. Real transcription requires an OpenAI-compatible transcription endpoint and credentials separately.
+- For real assistant responses and transcription, access to a LiteLLM proxy or an OpenAI-compatible provider with the corresponding models.
 - Microphone recording requires HTTPS or `localhost` and browser microphone permission. Audio upload works where the browser supports the selected file.
 
 ## Setup
@@ -26,24 +26,25 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000). The example configuration enables demo mode: it returns visibly simulated sample transcription and assistant answers, not results from an AI provider.
 
-### LiteLLM chat with demo transcription
+### LiteLLM chat and transcription
 
 Put your proxy's URL and key in the ignored `.env.local` file, not in source control:
 
 ```dotenv
-VOXLY_DEMO_MODE=true
+VOXLY_DEMO_MODE=false
 VOXLY_CHAT_DEMO_MODE=false
-VOXLY_STT_DEMO_MODE=true
-LITELLM_BASE_URL=https://your-litellm-proxy.example
+VOXLY_STT_DEMO_MODE=false
+LITELLM_BASE_URL=https://llm.nexiant.ai/v1
 LITELLM_API_KEY=your-proxy-key
-LITELLM_MODEL_NAME=minimax-m2.7-highspeed
+LITELLM_MODEL_NAME=your-chat-model
+LITELLM_STT_MODEL=whisper-1
 ```
 
-Replace the example URL and key with your own values. The model name must match a model exposed by your proxy; `MODEL_NAME` is also accepted if `LITELLM_MODEL_NAME` is unset. Restart the server after changing environment variables. A proxy root URL uses `/v1/chat/completions`; a URL with a path (such as `/v1`) is used as the API base directly. The proxy must expose an OpenAI-compatible chat-completions API. LiteLLM chat does not provide speech-to-text by itself: demo transcription is sample text and does not analyze audio.
+Replace the example key and chat model with your own values. Both models must be exposed by your proxy; `MODEL_NAME` is also accepted if `LITELLM_MODEL_NAME` is unset. Restart the server after changing environment variables. A proxy root URL uses `/v1` as its API base; a URL with a path (such as `/v1`) is used directly. The proxy must expose OpenAI-compatible chat-completions and audio-transcription APIs. Transcription uses the `x-litellm-api-key` header and requests JSON with a Persian language hint. Set `VOXLY_STT_DEMO_MODE=true` to use sample transcription without sending audio to the proxy.
 
 ### OpenAI or another transcription provider
 
-To use OpenAI for chat instead, remove `LITELLM_BASE_URL` and `LITELLM_API_KEY`, set `OPENAI_API_KEY`, and set `VOXLY_CHAT_DEMO_MODE=false`. For real transcription, configure `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_STT_MODEL` for an OpenAI-compatible audio-transcription endpoint and set `VOXLY_STT_DEMO_MODE=false`. `VOXLY_DEMO_MODE=false` enables both providers unless the individual flags override it. The API keys are used only by the server and must never be added to client-side environment variables. Use trusted HTTPS endpoints.
+To use OpenAI or another compatible provider instead, remove `LITELLM_BASE_URL` and `LITELLM_API_KEY` and configure `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and the appropriate model names. Set `VOXLY_DEMO_MODE=false` to enable both capabilities unless the individual flags override it. The API keys are used only by the server and must never be added to client-side environment variables. Use trusted HTTPS endpoints.
 
 ## Configuration
 
@@ -53,14 +54,15 @@ To use OpenAI for chat instead, remove `LITELLM_BASE_URL` and `LITELLM_API_KEY`,
 | `OPENAI_BASE_URL` | OpenAI-compatible API base URL | `https://api.openai.com/v1` |
 | `OPENAI_STT_MODEL` | Audio transcription model | `whisper-1` |
 | `OPENAI_CHAT_MODEL` | Assistant chat-completions model | `gpt-4o-mini` |
-| `LITELLM_BASE_URL` | Optional LiteLLM chat proxy root or API base URL | unset |
+| `LITELLM_BASE_URL` | Optional LiteLLM proxy root or API base URL for chat and transcription | unset |
 | `LITELLM_API_KEY` | Server-side LiteLLM proxy key | unset |
 | `LITELLM_MODEL_NAME` | Proxy model name; falls back to `MODEL_NAME` | `minimax-m2.7-highspeed` |
+| `LITELLM_STT_MODEL` | Proxy audio transcription model | `whisper-1` |
 | `VOXLY_DEMO_MODE` | Default demo mode for both capabilities | `false` |
 | `VOXLY_CHAT_DEMO_MODE` | Override demo mode for chat only | inherits `VOXLY_DEMO_MODE` |
 | `VOXLY_STT_DEMO_MODE` | Override demo mode for transcription only | inherits `VOXLY_DEMO_MODE` |
 
-With demo mode disabled and no credentials configured, AI endpoints return a clear service-unavailable error; they do not silently pretend to contact a provider. When LiteLLM is configured, chat uses its own URL and key; transcription continues using the separately configured OpenAI-compatible endpoint. The transcription request sends the audio file, a Persian language hint, and a vocabulary prompt to the configured provider. Assistant requests send the entered transcript/text and selected operation. Providers may process data according to their own terms and retention policies; do not submit sensitive content unless you accept those terms.
+With demo mode disabled and no credentials configured, AI endpoints return a clear service-unavailable error; they do not silently pretend to contact a provider. When LiteLLM is configured, both capabilities use its URL and key. The transcription request sends the audio file, a Persian language hint, and a vocabulary prompt to the configured provider. Assistant requests send the entered transcript/text and selected operation. Providers may process data according to their own terms and retention policies; do not submit sensitive content unless you accept those terms.
 
 ## Development
 

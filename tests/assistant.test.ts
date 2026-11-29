@@ -85,6 +85,43 @@ describe("provider integrations", () => {
     const form = options?.body as FormData;
     expect(form.get("language")).toBe("fa");
     expect(form.get("model")).toBe("whisper-1");
+    expect(form.get("response_format")).toBe("json");
+  });
+
+  it.each([
+    ["https://llm.nexiant.ai", "https://llm.nexiant.ai/v1/audio/transcriptions"],
+    ["https://llm.nexiant.ai/v1/", "https://llm.nexiant.ai/v1/audio/transcriptions"],
+  ])("sends audio to LiteLLM at %s with its own key and model", async (baseUrl, expectedUrl) => {
+    vi.stubEnv("VOXLY_DEMO_MODE", "false");
+    vi.stubEnv("LITELLM_BASE_URL", baseUrl);
+    vi.stubEnv("LITELLM_API_KEY", "proxy-test-key");
+    vi.stubEnv("LITELLM_STT_MODEL", "company-whisper");
+    vi.stubEnv("OPENAI_API_KEY", "different-key");
+    vi.stubEnv("OPENAI_STT_MODEL", "different-model");
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ text: " متن " }));
+    vi.stubGlobal("fetch", fetchMock);
+    const file = new File(["audio"], "voice.mp3", { type: "audio/mpeg" });
+
+    await expect(transcribeAudio(file)).resolves.toEqual({ text: "متن", demo: false });
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toBe(expectedUrl);
+    expect(options?.headers).toEqual({ "x-litellm-api-key": "proxy-test-key" });
+    const form = options?.body as FormData;
+    expect(form.get("file")).toEqual(file);
+    expect(form.get("model")).toBe("company-whisper");
+    expect(form.get("response_format")).toBe("json");
+    expect(form.get("language")).toBe("fa");
+  });
+
+  it("uses whisper-1 by default for LiteLLM transcription", async () => {
+    vi.stubEnv("VOXLY_DEMO_MODE", "false");
+    vi.stubEnv("LITELLM_BASE_URL", "https://proxy.example");
+    vi.stubEnv("LITELLM_API_KEY", "proxy-test-key");
+    vi.stubEnv("LITELLM_STT_MODEL", "");
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ text: "متن" }));
+    vi.stubGlobal("fetch", fetchMock);
+    await transcribeAudio(new File(["audio"], "voice.mp3", { type: "audio/mpeg" }));
+    expect((fetchMock.mock.calls[0][1]?.body as FormData).get("model")).toBe("whisper-1");
   });
 
   it("does not claim to call a provider when credentials are missing", async () => {
@@ -155,9 +192,13 @@ describe("provider integrations", () => {
     const fetchMock = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", fetchMock);
     await expect(requestAssistantReply("متن", "ask")).rejects.toMatchObject({ status: 503 });
+    await expect(transcribeAudio(new File(["audio"], "voice.mp3", { type: "audio/mpeg" })))
+      .rejects.toMatchObject({ status: 503 });
     vi.stubEnv("LITELLM_BASE_URL", "http://proxy.example");
     vi.stubEnv("LITELLM_API_KEY", "proxy-test-key");
     await expect(requestAssistantReply("متن", "ask")).rejects.toMatchObject({ status: 503 });
+    await expect(transcribeAudio(new File(["audio"], "voice.mp3", { type: "audio/mpeg" })))
+      .rejects.toMatchObject({ status: 503 });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

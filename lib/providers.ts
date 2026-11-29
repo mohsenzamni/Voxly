@@ -62,11 +62,10 @@ function providerConfig() {
   };
 }
 
-function chatProviderConfig() {
-  const config = providerConfig();
+function liteLlmConfig() {
   const liteLlmUrl = process.env.LITELLM_BASE_URL?.trim();
   const liteLlmKey = process.env.LITELLM_API_KEY?.trim();
-  if (!liteLlmUrl && !liteLlmKey) return config;
+  if (!liteLlmUrl && !liteLlmKey) return null;
   if (!liteLlmUrl || !liteLlmKey) {
     throw new ProviderError("برای استفاده از LiteLLM، نشانی و کلید آن را تنظیم کنید.", 503);
   }
@@ -85,10 +84,8 @@ function chatProviderConfig() {
   const path = url.pathname.replace(/\/+$/, "");
   url.pathname = path || "/v1";
   return {
-    ...config,
     apiKey: liteLlmKey,
     baseUrl: url.toString().replace(/\/+$/, ""),
-    chatModel: process.env.LITELLM_MODEL_NAME?.trim() || process.env.MODEL_NAME?.trim() || "minimax-m2.7-highspeed",
   };
 }
 
@@ -132,17 +129,21 @@ export async function transcribeAudio(file: File): Promise<{ text: string; demo:
   const config = providerConfig();
   if (config.sttDemoMode) return { text: DEMO_TRANSCRIPT, demo: true };
 
+  const liteLlm = liteLlmConfig();
   const form = new FormData();
   form.append("file", file, file.name || "recording.webm");
-  form.append("model", config.sttModel);
+  form.append("model", liteLlm ? process.env.LITELLM_STT_MODEL?.trim() || "whisper-1" : config.sttModel);
+  form.append("response_format", "json");
   form.append("language", "fa");
   form.append(
     "prompt",
     "گفتار فارسی محاوره‌ای و رسمی، نام‌ها و واژه‌های انگلیسی رایج، نگارش درست فارسی و نشانه‌گذاری.",
   );
-  const payload = await providerJson(`${config.baseUrl}/audio/transcriptions`, {
+  const payload = await providerJson(`${liteLlm?.baseUrl ?? config.baseUrl}/audio/transcriptions`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${requireApiKey(config.apiKey)}` },
+    headers: liteLlm
+      ? { "x-litellm-api-key": liteLlm.apiKey }
+      : { Authorization: `Bearer ${requireApiKey(config.apiKey)}` },
     body: form,
   });
   if (typeof payload.text !== "string" || !payload.text.trim()) {
@@ -155,17 +156,20 @@ export async function requestAssistantReply(
   text: string,
   operation: AssistantOperation,
 ): Promise<{ text: string; demo: boolean }> {
-  if (providerConfig().chatDemoMode) return { text: demoAssistantReply(operation), demo: true };
-  const config = chatProviderConfig();
+  const config = providerConfig();
+  if (config.chatDemoMode) return { text: demoAssistantReply(operation), demo: true };
+  const liteLlm = liteLlmConfig();
 
-  const payload = await providerJson(`${config.baseUrl}/chat/completions`, {
+  const payload = await providerJson(`${liteLlm?.baseUrl ?? config.baseUrl}/chat/completions`, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${requireApiKey(config.apiKey)}`,
+      Authorization: `Bearer ${requireApiKey(liteLlm?.apiKey ?? config.apiKey)}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: config.chatModel,
+      model: liteLlm
+        ? process.env.LITELLM_MODEL_NAME?.trim() || process.env.MODEL_NAME?.trim() || "minimax-m2.7-highspeed"
+        : config.chatModel,
       temperature: 0.4,
       max_tokens: 1200,
       messages: [
