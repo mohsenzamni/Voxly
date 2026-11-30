@@ -8,7 +8,7 @@ import {
 } from "@/lib/providers";
 
 export const runtime = "nodejs";
-export const maxDuration = 75;
+export const maxDuration = 240;
 const MAX_MULTIPART_BYTES = MAX_AUDIO_BYTES + 128 * 1024;
 
 async function readFormDataWithinLimit(request: Request): Promise<FormData> {

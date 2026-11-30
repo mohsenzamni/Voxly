@@ -20,3 +20,12 @@ Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+services/local-stt/.cache/
+services/local-stt/models/
